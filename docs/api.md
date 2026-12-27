@@ -287,8 +287,8 @@ export default {
 
 **Receiver on the same Cloudflare account.** Cloudflare restricts requests from a Worker to other Workers of its own zone: a
 receiver on a *route* of the zone Postflare runs on, or on the same `*.workers.dev` subdomain, may not be reachable (often seen as
-error 1042). A receiver on a *Custom Domain* or in another zone is; the `global_fetch_strictly_public` compatibility flag of the
-Postflare Worker (in your own wrangler config) lifts the restriction. Run `/test` to find out.
+error 1042). The `global_fetch_strictly_public` compatibility flag of the Postflare Worker (in your own wrangler config) lifts
+the restriction. Run `/test` to check that your receiver can be reached.
 
 ## Hosted mode: plans, billing and sign-up
 
