@@ -135,9 +135,9 @@ time. One D1 round trip: fine to refresh on every appearance and on pull to refr
 
 `PostDTO`: `{ id, groupId, accountId, status, scheduledAt, content, media: [mediaId], settings, thread: [{ content,
 media }], externalId, externalUrl, error, attempts, createdAt, updatedAt, publishedAt, playbookId, playbookVersion,
-variant, appId, autoLink }`. `status`: `draft | scheduled | publishing | published | failed | cancelled | needs_check`.
+variant, appId, autoLink, needsReview }`. `status`: `draft | scheduled | publishing | published | failed | cancelled | needs_check`.
 
-- `GET /posts?from&to&status=a,b&accountId&accountGroupId&groupId&order=asc|desc&limit` (`posts.read`, limit ≤ 1000,
+- `GET /posts?from&to&status=a,b&accountId&accountGroupId&groupId&needsReview=true|false&order=asc|desc&limit` (`posts.read`, limit ≤ 1000,
   default 500) → `PostDTO[]` ordered by scheduled (or created) time. Calendar: `from`/`to`; feed: `order=desc&limit=50`.
 - `GET /posts/:id` → `PostDTO & { logs: [{ id, level, message, createdAt }], campaign }`.
 - `POST /posts/validate` `CreatePostsInput` → `{ errors: string[] }` (dry run, no write).
@@ -148,9 +148,10 @@ variant, appId, autoLink }`. `status`: `draft | scheduled | publishing | publish
   ```
 
   `scheduledAt`: `"now"`, a ms timestamp or ISO string (≤ 360 days ahead), or `null` for drafts. Optional
-  `playbookId`, `playbookVersion`, `variant`, `appId`, `autoLink`.
+  `playbookId`, `playbookVersion`, `variant`, `appId`, `autoLink`, `needsReview`.
 - `PATCH /posts/:id` (drafts, scheduled, failed, cancelled) `{ content?, media?, settings?, thread?, scheduledAt?,
-  … }` → `PostDTO` (`409` while publishing or once published).
+  … }` → `PostDTO` (`409` while publishing or once published). Saving an edit from the app also clears `needsReview`.
+- `POST /posts/:id/review` → `PostDTO`: marks a flagged post as reviewed, whatever its status ([api.md](api.md#needs-review-flag)).
 - `POST /posts/:id/retry` (failed, cancelled) → `PostDTO`, publishes now.
 - `POST /posts/:id/cancel` (scheduled) → `PostDTO`.
 - `POST /posts/:id/resolve` `{ published: boolean, url? }` (needs_check only): "it is live" (optionally with its link)

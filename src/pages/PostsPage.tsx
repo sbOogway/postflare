@@ -6,7 +6,7 @@ import { AccountAvatar } from "../components/ProviderLogo";
 import { EDITABLE, usePostActions, usePostDrawer } from "../components/posts/PostDrawer";
 import { Button, IconButton } from "../components/ui/Button";
 import { Input, Select } from "../components/ui/Form";
-import { Card, EmptyState, PageHeader, Skeleton, StatusBadge } from "../components/ui/Misc";
+import { Card, EmptyState, NeedsReviewBadge, PageHeader, Skeleton, StatusBadge } from "../components/ui/Misc";
 import { parseAccountFilter } from "../lib/accountGroups";
 import { api } from "../lib/api";
 import { useApp } from "../lib/app";
@@ -29,6 +29,12 @@ const FILTERS: Array<{ value: "" | PostStatus; label: string }> = [
   { value: "cancelled", label: "Cancelled" },
 ];
 
+const chipClass = (active: boolean) =>
+  cn(
+    "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition",
+    active ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900" : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800",
+  );
+
 export function PostsPage() {
   const canWrite = useSession().can("posts.write");
   const [params, setParams] = useSearchParams();
@@ -37,6 +43,8 @@ export function PostsPage() {
   const accountFilter = params.get("account") ?? "";
   const { accountId, groupId: accountGroupId } = parseAccountFilter(accountFilter);
   const playbookId = params.get("playbook") ?? "";
+  // "Needs review" is a flag, not a status: it combines with the status filter.
+  const reviewOnly = params.get("review") === "1";
   const playbooks = usePlaybookList();
   const [q, setQ] = useState("");
   const { accounts, accountMap, providerMap, tz } = useApp();
@@ -56,6 +64,8 @@ export function PostsPage() {
     return c;
   }, [posts.data]);
 
+  const reviewCount = useMemo(() => (posts.data ?? []).filter((p) => p.needsReview).length, [posts.data]);
+
   const groupSizes = useMemo(() => {
     const m = new Map<string, number>();
     for (const p of posts.data ?? []) m.set(p.groupId, (m.get(p.groupId) ?? 0) + 1);
@@ -66,6 +76,7 @@ export function PostsPage() {
     const needle = q.trim().toLowerCase();
     return (posts.data ?? []).filter((p) => {
       if (status && p.status !== status && !(status === "scheduled" && p.status === "publishing")) return false;
+      if (reviewOnly && !p.needsReview) return false;
       if (playbookId && (playbookId === "none" ? !!p.playbookId : playbookId === "any" ? !p.playbookId : p.playbookId !== playbookId)) return false;
       if (!needle) return true;
       const a = accountMap.get(p.accountId);
@@ -76,7 +87,7 @@ export function PostsPage() {
         p.thread.some((t) => t.content.toLowerCase().includes(needle))
       );
     });
-  }, [posts.data, status, q, accountMap, playbookId]);
+  }, [posts.data, status, q, accountMap, playbookId, reviewOnly]);
   // Playbooks used by these posts (plus the selected one), for the filter.
   const usedPlaybooks = useMemo(() => {
     const ids = new Set((posts.data ?? []).map((p) => p.playbookId).filter((x): x is string => !!x));
@@ -108,12 +119,7 @@ export function PostsPage() {
               <button
                 key={f.value}
                 onClick={() => setParam("status", f.value)}
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition",
-                  status === f.value
-                    ? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
-                    : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800",
-                )}
+                className={chipClass(status === f.value)}
               >
                 {f.label}
                 {posts.data && (
@@ -124,6 +130,12 @@ export function PostsPage() {
               </button>
             );
           })}
+          {(reviewCount > 0 || reviewOnly) && (
+            <button onClick={() => setParam("review", reviewOnly ? "" : "1")} aria-pressed={reviewOnly} className={chipClass(reviewOnly)}>
+              Needs review
+              {posts.data && <span className={cn("text-xs tabular-nums", reviewOnly ? "opacity-70" : "text-brand-600 dark:text-brand-400")}>{reviewCount}</span>}
+            </button>
+          )}
         </div>
         <div className="flex flex-1 gap-2 lg:justify-end">
           <div className="relative flex-1 lg:max-w-xs">
@@ -314,7 +326,10 @@ function TableRow({ post, groupSize }: { post: PostDTO; groupSize: number }) {
         </div>
       </td>
       <td className="whitespace-nowrap px-3 py-3">
-        <StatusBadge status={post.status} />
+        <div className="flex flex-col items-start gap-1">
+          <StatusBadge status={post.status} />
+          {post.needsReview && <NeedsReviewBadge />}
+        </div>
       </td>
       <td className="whitespace-nowrap px-3 py-3">
         <div className="text-zinc-700 dark:text-zinc-300">{d.main}</div>
@@ -347,7 +362,10 @@ function MobileRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-sm font-medium">{account?.name ?? "Deleted account"}</span>
-            <StatusBadge status={post.status} />
+            <div className="flex shrink-0 items-center gap-1">
+              {post.needsReview && <NeedsReviewBadge />}
+              <StatusBadge status={post.status} />
+            </div>
           </div>
           <p className="mt-1 line-clamp-2 text-sm text-zinc-700 dark:text-zinc-300">{post.content || <span className="italic text-zinc-400">Media post</span>}</p>
           {post.status === "failed" && post.error && <p className="mt-1 line-clamp-2 text-xs text-red-600 dark:text-red-400">{post.error}</p>}

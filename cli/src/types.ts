@@ -133,6 +133,8 @@ export interface PostDTO {
   appId?: string | null;
   /** Per-post override of the workspace's "auto-insert tracked links" setting; null = workspace default. */
   autoLink?: boolean | null;
+  /** Flagged for a person to look at; published on time either way. Older servers omit it. */
+  needsReview?: boolean;
   /** Tracked link of the post (GET /api/posts/:id only; null without an app or on non-clickable platforms). */
   campaign?: CampaignLinkDTO | null;
   logs?: Array<{ id: number; level: string; message: string; createdAt: number }>;
@@ -156,6 +158,8 @@ export interface CreatePostsInput {
   appId?: string | null;
   /** Override the workspace's auto-insert setting (null/absent = workspace default). */
   autoLink?: boolean | null;
+  /** Flag the posts for a person to review (default false); API keys can set it but not clear it. */
+  needsReview?: boolean;
 }
 
 export interface AnalyticsTotals {

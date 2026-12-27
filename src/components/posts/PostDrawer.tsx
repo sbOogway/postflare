@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { AlertCircle, AlertTriangle, Ban, BookOpenText, CheckCircle2, Copy, ExternalLink, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, Ban, BookOpenText, CheckCircle2, Copy, ExternalLink, Eye, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { Link } from "react-router";
 import { api } from "../../lib/api";
 import { useApp } from "../../lib/app";
@@ -17,7 +17,7 @@ import { Button } from "../ui/Button";
 import { useConfirm } from "../ui/Confirm";
 import { Dialog, Drawer } from "../ui/Dialog";
 import { Field, Input } from "../ui/Form";
-import { Skeleton, StatusBadge } from "../ui/Misc";
+import { NeedsReviewBadge, Skeleton, StatusBadge } from "../ui/Misc";
 import { useToast } from "../ui/Toast";
 import { PlatformPreview } from "./PlatformPreview";
 
@@ -63,6 +63,8 @@ export function usePostActions() {
   };
   return {
     retry: (p: PostDTO) => run(() => api.posts.retry(p.id), "Retry queued"),
+    /** Clears the "needs review" flag. */
+    markReviewed: (p: PostDTO) => run(() => api.posts.review(p.id), "Marked as reviewed"),
     /** needs_check: the post is live on the platform. */
     markPublished: (p: PostDTO, url: string | null) => run(() => api.posts.resolve(p.id, { published: true, url }), "Marked as published"),
     /** needs_check: the post is not live, publish it again now. */
@@ -193,6 +195,7 @@ function PostBody({ post }: { post: PostWithLogs }) {
     <div className="space-y-6 p-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <StatusBadge status={post.status} />
+        {post.needsReview && <NeedsReviewBadge />}
         <span className="text-sm text-zinc-500 dark:text-zinc-400">
           {post.status === "published" && post.publishedAt
             ? `Published ${formatDateTime(post.publishedAt, tz, { year: "numeric" })}`
@@ -335,6 +338,11 @@ function Actions({ post, onClose }: { post: PostDTO; onClose: () => void }) {
           }}
         >
           Edit
+        </Button>
+      )}
+      {post.needsReview && (
+        <Button icon={<Eye className="size-4" />} loading={busy === "review"} onClick={wrap("review", () => actions.markReviewed(post))}>
+          Mark reviewed
         </Button>
       )}
       {(post.status === "failed" || post.status === "cancelled") && (

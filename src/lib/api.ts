@@ -190,6 +190,7 @@ export interface PostQuery {
   /** Posts of the accounts in this account group ("none" = ungrouped accounts). */
   accountGroupId?: string;
   groupId?: string;
+  needsReview?: boolean;
   order?: "asc" | "desc";
   limit?: number;
 }
@@ -353,6 +354,8 @@ export const api = {
     retry: (id: string) => request<PostDTO>("POST", `/posts/${id}/retry`),
     /** needs_check only: mark it published (optionally with the live URL) or publish it again. */
     resolve: (id: string, input: ResolvePostInput) => request<PostDTO>("POST", `/posts/${id}/resolve`, input),
+    /** Clears the "needs review" flag. */
+    review: (id: string) => request<PostDTO>("POST", `/posts/${id}/review`),
     cancel: (id: string) => request<PostDTO>("POST", `/posts/${id}/cancel`),
     remove: (id: string) => request<{ ok: true }>("DELETE", `/posts/${id}`),
   },

@@ -29,7 +29,7 @@ Workspace scope:
 | `accounts.read` | see connected accounts and account groups |
 | `accounts.manage` | connect, reconnect, disable, remove accounts; create, rename, recolor, reorder and delete account groups and move accounts between them (migration 0010, no role changes needed) |
 | `posts.read` | see posts, calendar, logs |
-| `posts.write` | create, edit, schedule, publish now, retry, cancel, delete posts |
+| `posts.write` | create, edit, schedule, publish now, retry, cancel, delete posts, mark them reviewed (signed-in people only) |
 | `media.read` | see the media library |
 | `media.write` | upload, import, edit alt text, delete media, create upload links |
 | `playbooks.manage` | create, edit, duplicate and archive the workspace's own playbooks (reading needs `posts.read`) |

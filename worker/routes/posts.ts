@@ -127,6 +127,16 @@ async function attribution(
 const autoLinkValue = (v: unknown): number | null | undefined => (v === undefined ? undefined : v === null ? null : v ? 1 : 0);
 
 /**
+ * Signed-in people (web session or iOS device token) review posts. API keys, and so the CLI and MCP, can flag a post
+ * for review but never clear the flag.
+ */
+const isPerson = (c: Context<AppEnv>) => c.var.auth !== "api_key";
+const REVIEW_BY_PEOPLE = "Only a signed-in person can mark a post as reviewed, not an API key";
+
+/** `needsReview` of a body: undefined when absent (or null), "invalid" when it is not a boolean. */
+const needsReviewValue = (v: unknown): boolean | undefined | "invalid" => (v === undefined || v === null ? undefined : typeof v === "boolean" ? v : "invalid");
+
+/**
  * Tracked links of new posts (clickable platforms, when the workspace has a provider token) and, with auto-insert on,
  * their rewritten text (App Store URLs replaced, link appended; see rewriteForCampaign). No D1 query.
  */
@@ -215,6 +225,11 @@ postRoutes.get("/posts", requirePermission("posts.read"), async (c) => {
   else if (playbookId) where.push("playbook_id = ?") && binds.push(playbookId);
   const variant = c.req.query("variant");
   if (variant) where.push("variant = ?") && binds.push(variant);
+  const needsReview = c.req.query("needsReview");
+  if (needsReview) {
+    if (needsReview !== "true" && needsReview !== "false") return c.json({ error: "needsReview must be true or false" }, 400);
+    where.push("needs_review = ?") && binds.push(needsReview === "true" ? 1 : 0);
+  }
   const limit = Math.min(Number(c.req.query("limit")) || 500, 1000);
   const order = c.req.query("order") === "desc" ? "DESC" : "ASC";
   const { results } = await c.env.DB.prepare(
@@ -251,6 +266,8 @@ postRoutes.post("/posts", requirePermission("posts.write"), async (c) => {
   const schedule = resolveSchedule(body.scheduledAt);
   if (!schedule) return c.json({ error: "Invalid scheduledAt" }, 400);
   const { status, at } = schedule;
+  const needsReview = needsReviewValue(body.needsReview);
+  if (needsReview === "invalid") return c.json({ error: "needsReview must be true or false" }, 400);
   // App Store campaign: the app and the workspace's provider token / auto-insert default (one query, only with an app).
   const appRef = typeof body.appId === "string" && body.appId.trim() ? body.appId.trim() : null;
   if (body.appId !== undefined && body.appId !== null && typeof body.appId !== "string") return c.json({ error: "appId must be a string" }, 400);
@@ -297,9 +314,9 @@ postRoutes.post("/posts", requirePermission("posts.write"), async (c) => {
       list: [
         ...rows.map((r) =>
           c.env.DB.prepare(
-            `INSERT INTO posts (id, group_id, account_id, status, scheduled_at, content, media, settings, thread, attempts, revision, workflow_id, created_at, updated_at, workspace_id, created_by, playbook_id, playbook_version, variant, app_id, campaign_autolink)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).bind(r.id, groupId, r.d.accountId, status, at, r.d.content, JSON.stringify(r.d.media), JSON.stringify(r.d.settings), JSON.stringify(r.d.thread), r.workflowId, t, t, workspaceId, c.var.user.id, pb?.id ?? null, pb?.version ?? null, pb?.variant ?? null, camp?.app?.id ?? null, autoLink ?? null),
+            `INSERT INTO posts (id, group_id, account_id, status, scheduled_at, content, media, settings, thread, attempts, revision, workflow_id, created_at, updated_at, workspace_id, created_by, playbook_id, playbook_version, variant, app_id, campaign_autolink, needs_review)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).bind(r.id, groupId, r.d.accountId, status, at, r.d.content, JSON.stringify(r.d.media), JSON.stringify(r.d.settings), JSON.stringify(r.d.thread), r.workflowId, t, t, workspaceId, c.var.user.id, pb?.id ?? null, pb?.version ?? null, pb?.variant ?? null, camp?.app?.id ?? null, autoLink ?? null, needsReview ? 1 : 0),
         ),
         ...planned.links.map((l) => insertLinkStatement(c.env.DB, l)),
         ...(message ? rows.map((r) => logStatement(c.env.DB, r.id, "info", message)) : []),
@@ -331,7 +348,10 @@ postRoutes.post("/posts", requirePermission("posts.write"), async (c) => {
   return c.json(results.map(postDto), 201);
 });
 
-/** Edit a draft/scheduled/failed post. Changing `scheduledAt` reschedules; null turns it into a draft. */
+/**
+ * Edit a draft/scheduled/failed post. Changing `scheduledAt` reschedules; null turns it into a draft.
+ * An edit saved by a signed-in person also marks the post reviewed; one made with an API key leaves the flag alone.
+ */
 postRoutes.patch("/posts/:id", requirePermission("posts.write"), async (c) => {
   const ws = wsId(c);
   const row = await findPost(c.env, ws, c.req.param("id"));
@@ -339,8 +359,13 @@ postRoutes.patch("/posts/:id", requirePermission("posts.write"), async (c) => {
   if (!["draft", "scheduled", "failed", "cancelled"].includes(row.status))
     return c.json({ error: `A ${row.status} post cannot be edited` }, 409);
   const body = await c.req.json<
-    Partial<Draft> & Pick<CreatePostsInput, "playbookId" | "playbookVersion" | "variant" | "appId" | "autoLink"> & { scheduledAt?: CreatePostsInput["scheduledAt"] }
+    Partial<Draft> & Pick<CreatePostsInput, "playbookId" | "playbookVersion" | "variant" | "appId" | "autoLink" | "needsReview"> & { scheduledAt?: CreatePostsInput["scheduledAt"] }
   >();
+  const flag = needsReviewValue(body.needsReview);
+  if (flag === "invalid") return c.json({ error: "needsReview must be true or false" }, 400);
+  if (flag === false && row.needs_review && !isPerson(c)) return c.json({ error: REVIEW_BY_PEOPLE }, 403);
+  // null = keep the stored value (also when someone reviews the post while an API key edits it).
+  const needsReview = flag === true ? 1 : isPerson(c) ? 0 : null;
   let draft: Draft = {
     accountId: row.account_id,
     content: body.content ?? row.content,
@@ -413,9 +438,10 @@ postRoutes.patch("/posts/:id", requirePermission("posts.write"), async (c) => {
   const revision = row.revision + 1;
   const update = c.env.DB.prepare(
     `UPDATE posts SET content = ?, media = ?, settings = ?, thread = ?, status = ?, scheduled_at = ?, error = NULL,
-       revision = ?, workflow_id = NULL, updated_at = ?, playbook_id = ?, playbook_version = ?, variant = ?, app_id = ?, campaign_autolink = ?
+       revision = ?, workflow_id = NULL, updated_at = ?, playbook_id = ?, playbook_version = ?, variant = ?, app_id = ?, campaign_autolink = ?,
+       needs_review = COALESCE(?, needs_review)
      WHERE id = ? AND workspace_id = ? AND revision = ? AND status = ?`,
-  ).bind(draft.content, JSON.stringify(draft.media), JSON.stringify(draft.settings), JSON.stringify(draft.thread), sched.status, sched.at, revision, now(), pb.id, pb.version, pb.variant, camp?.app?.id ?? null, autoLink, row.id, ws, row.revision, row.status);
+  ).bind(draft.content, JSON.stringify(draft.media), JSON.stringify(draft.settings), JSON.stringify(draft.thread), sched.status, sched.at, revision, now(), pb.id, pb.version, pb.variant, camp?.app?.id ?? null, autoLink, needsReview, row.id, ws, row.revision, row.status);
   const extra = [...(linkStatement ? [linkStatement(revision)] : []), ...notes.map((n) => logStatement(c.env.DB, row.id, "warn", n))];
   const res = extra.length ? (await c.env.DB.batch([update, ...extra]))[0] : await update.run();
   if (!res.meta.changes) return c.json({ error: "The post changed while saving (it may be publishing), reload and try again" }, 409);
@@ -546,6 +572,21 @@ postRoutes.post("/posts/:id/resolve", requirePermission("posts.write"), async (c
     }
   }
   return c.json(postDto((await findPost(c.env, wsId(c), row.id))!));
+});
+
+/**
+ * Marks a flagged post as reviewed, whatever its status: it may have been published before anyone looked at it. Leaves
+ * `revision` alone, so the waiting publish workflow stays valid, and `updated_at` (recoverStuckPosts relies on it).
+ */
+postRoutes.post("/posts/:id/review", requirePermission("posts.write"), async (c) => {
+  const row = await findPost(c.env, wsId(c), c.req.param("id"));
+  if (!row) return c.json({ error: "Not found" }, 404);
+  if (!isPerson(c)) return c.json({ error: REVIEW_BY_PEOPLE }, 403);
+  if (!row.needs_review) return c.json(postDto(row));
+  const res = await c.env.DB.prepare("UPDATE posts SET needs_review = 0 WHERE id = ? AND workspace_id = ? AND needs_review = 1").bind(row.id, wsId(c)).run();
+  if (res.meta.changes) await logPost(c.env, row.id, "info", `Marked as reviewed by ${c.var.user.name ?? "a user"}`);
+  const current = await findPost(c.env, wsId(c), row.id);
+  return current ? c.json(postDto(current)) : c.json({ error: "Not found" }, 404);
 });
 
 postRoutes.post("/posts/:id/cancel", requirePermission("posts.write"), async (c) => {
