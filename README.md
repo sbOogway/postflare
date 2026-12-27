@@ -536,6 +536,10 @@ curl -X POST https://<your-app>/api/posts \
 
 `scheduledAt` is a millisecond timestamp, `"now"`, or `null` for a draft.
 
+Add `"needsReview": true` to flag the posts for a person to look at (e.g. when an AI agent writes them). It is a reminder,
+not a gate: they are published at their time even if nobody reviewed them. The posts list has a *Needs review* filter;
+saving an edit or **Mark reviewed** clears the flag, API keys cannot ([docs/api.md](docs/api.md#needs-review-flag)).
+
 Claude Code:
 ```bash
 claude mcp add --transport http postflare https://<your-app>/mcp --header "Authorization: Bearer pf_..."
@@ -545,7 +549,7 @@ MCP tools: `list_platforms`, `list_accounts` (with followers, analytics status a
 `list_account_groups`, `get_account_options`, media
 (`upload_media_from_url`, `create_upload_link`, `get_upload_link`, `list_media`), posts (`create_post`, `list_posts`,
 `get_post`, `update_post`, `cancel_post`, `retry_post`, `delete_post`; `create_post` takes `playbookId`,
-`playbookVersion`, `variant`, `appId` and `autoLink`), App Store campaigns (`list_apps`, `get_bio_link`), playbooks (`search_playbooks`, `get_playbook`, `get_playbook_stats`) and analytics
+`playbookVersion`, `variant`, `appId`, `autoLink` and `needsReview`), App Store campaigns (`list_apps`, `get_bio_link`), playbooks (`search_playbooks`, `get_playbook`, `get_playbook_stats`) and analytics
 (`get_analytics_summary`, `get_top_posts`, `get_post_metrics`, `refresh_metrics`; ranges as ISO dates or
 `"7d"`/`"30d"`). The server's instructions tell agents to look up a playbook before writing and to attribute the post.
 

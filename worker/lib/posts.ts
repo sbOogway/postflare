@@ -33,6 +33,7 @@ export interface PostRow {
   variant?: string | null;
   app_id?: string | null;
   campaign_autolink?: number | null;
+  needs_review?: number;
 }
 
 export function postDto(row: PostRow): PostDTO {
@@ -58,6 +59,7 @@ export function postDto(row: PostRow): PostDTO {
     variant: row.variant ?? null,
     appId: row.app_id ?? null,
     autoLink: row.campaign_autolink === null || row.campaign_autolink === undefined ? null : !!row.campaign_autolink,
+    needsReview: !!row.needs_review,
   };
 }
 

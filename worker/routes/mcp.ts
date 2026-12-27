@@ -223,6 +223,10 @@ export function mcpRoutes(api: { fetch: (req: Request, env: Env, ctx: ExecutionC
           variant: { type: "string", description: "A/B label, e.g. \"A\" or \"B\" (max 32 characters)." },
           appId: { type: "string", description: "App Store app the post is about: app id from list_apps, App Store id or app name." },
           autoLink: { type: "boolean", description: "Override the workspace setting: replace App Store URLs / append the tracked link (true) or leave the text alone (false)." },
+          needsReview: {
+            type: "boolean",
+            description: "Flag the post for a person to review in Postflare (default false). Only a reminder: it is still published at `scheduledAt`. You cannot clear the flag.",
+          },
           media: { type: "array", items: { type: "string" } },
           thread: {
             type: "array",
@@ -253,6 +257,7 @@ export function mcpRoutes(api: { fetch: (req: Request, env: Env, ctx: ExecutionC
           ...(a.variant ? { variant: String(a.variant) } : {}),
           ...(a.appId ? { appId: String(a.appId) } : {}),
           ...(typeof a.autoLink === "boolean" ? { autoLink: a.autoLink } : {}),
+          ...(a.needsReview != null ? { needsReview: a.needsReview } : {}),
           posts: a.accounts.map((x: any) => ({
             accountId: x.accountId,
             content: x.content ?? a.content ?? "",

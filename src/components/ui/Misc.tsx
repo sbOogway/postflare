@@ -82,6 +82,15 @@ export function StatusBadge({ status }: { status: PostStatus }) {
   );
 }
 
+/** A post flagged for a person to look at (PostDTO.needsReview), next to its status. */
+export function NeedsReviewBadge() {
+  return (
+    <Badge tone="brand" title="Flagged for review. It is published at its time either way.">
+      Needs review
+    </Badge>
+  );
+}
+
 export function Skeleton({ className }: { className?: string }) {
   return <div className={cn("animate-pulse rounded-md bg-zinc-200/80 dark:bg-zinc-800", className)} />;
 }

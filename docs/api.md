@@ -7,7 +7,7 @@ session, plus `X-Workspace-Id`), or `Authorization: Bearer pf_...` (an API key b
 Profile). Every endpoint is workspace-scoped: ids of other workspaces answer 404. Permissions are listed per endpoint
 (catalog: [workspaces-spec.md](workspaces-spec.md)).
 
-This file documents the account connection, account group, App Store campaign, hosted mode (plans, billing, sign-up), bot protection, iOS app and media URL endpoints in detail
+This file documents the account connection, account group, App Store campaign, needs review flag, hosted mode (plans, billing, sign-up), bot protection, iOS app and media URL endpoints in detail
 and lists the changes they brought to existing endpoints. The rest of the API (accounts, media, posts, analytics, playbooks, users, workspaces) is summarized in the
 README ("API & MCP", "Analytics", "Playbooks") and typed in `shared/types.ts`.
 
@@ -155,6 +155,22 @@ proceeds.
 Any Revflare workspace API key whose user can read the workspace (role viewer or above) works: Postflare only reads
 `/apps`, `/acquisition` and `/acquisition/campaigns`. Revflare must import Apple's App Analytics reports for the apps
 (App Store Connect key with the Admin role to create the report requests, see Revflare's docs).
+
+## Needs review flag
+
+A post can be flagged for a person to look at, e.g. when a script or an AI agent wrote it (migration
+`0025_needs_review.sql`). It is a **reminder, not a status and not a gate**: a flagged post keeps its normal status and is
+published at its time even if nobody reviewed it.
+
+- `POST /posts` `{ needsReview: true }` (default `false`): flags every post it creates. MCP `create_post` takes it too.
+- `PostDTO.needsReview`; `GET /posts?needsReview=true|false` (absent = all; other values answer 400).
+- `POST /posts/:id/review` (`posts.write`) → `PostDTO`: marks the post reviewed, whatever its status (also published).
+  Does nothing when it is not flagged. **403** with an API key.
+- `PATCH /posts/:id` by a signed-in person (web session or device token) also clears the flag, whatever the edit changes
+  (a reschedule too), unless the body has `needsReview: true`. With an API key (so also the CLI and MCP) the edit leaves
+  the flag as it is; `needsReview: true` sets it, and `needsReview: false` on a flagged post answers **403** and saves
+  nothing.
+- Duplicating a post in the web app creates an unflagged one. Retrying, cancelling and resolving keep the flag.
 
 ## Hosted mode: plans, billing and sign-up
 
