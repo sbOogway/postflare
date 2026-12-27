@@ -381,6 +381,9 @@ const AUDIT_LABELS: Record<string, string> = {
   "mfa.fail": "Wrong two-step code",
   "apikey.create": "API key created",
   "apikey.delete": "API key deleted",
+  "status_callback.create": "Status callback created",
+  "status_callback.update": "Status callback changed",
+  "status_callback.delete": "Status callback deleted",
 };
 
 /** The user's own recent security events (GET /api/me/security-log). */

@@ -136,6 +136,8 @@ export async function removeAccounts(env: Env, ids: string[]): Promise<void> {
     env.DB.prepare(`DELETE FROM post_logs WHERE post_id IN (SELECT id FROM posts WHERE account_id IN (${list}))`).bind(...ids),
     env.DB.prepare(`DELETE FROM post_metrics WHERE post_id IN (SELECT id FROM posts WHERE account_id IN (${list}))`).bind(...ids),
     env.DB.prepare(`DELETE FROM account_metrics WHERE account_id IN (${list})`).bind(...ids),
+    // Status callbacks carry the ids and URLs of the posts.
+    env.DB.prepare(`DELETE FROM status_callback_deliveries WHERE post_id IN (SELECT id FROM posts WHERE account_id IN (${list}))`).bind(...ids),
     env.DB.prepare(`DELETE FROM posts WHERE account_id IN (${list})`).bind(...ids),
     env.DB.prepare(`DELETE FROM accounts WHERE id IN (${list})`).bind(...ids),
   ]);

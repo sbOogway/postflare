@@ -48,5 +48,7 @@ declare namespace Cloudflare {
     MEDIA_GC_DB: D1Database;
     /** Own instance for the security hardening of 10 Dec 2026: two-step verification, password/email changes, audit log. */
     MFA_DB: D1Database;
+    /** Own instance for status callbacks (signed POSTs about publish results; mocked endpoints). */
+    STATUS_CALLBACKS_DB: D1Database;
   }
 }

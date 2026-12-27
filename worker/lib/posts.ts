@@ -1,4 +1,5 @@
 import type { PostDTO, PostLogDTO, ThreadItem } from "../../shared/types";
+import { statusCallbackStatement } from "./status-callbacks";
 import { now, parseJson } from "./util";
 
 export interface PostRow {
@@ -160,14 +161,16 @@ const STUCK_FOR_SURE = 3 * 24 * 60 * 60 * 1000;
  * Cron: a post stuck in "publishing" whose workflow is definitely over (errored, terminated, complete) goes to
  * needs_check: the instance may have published it before it died, so it is never failed or retried automatically.
  * A `status()` error says nothing about the instance (it may be alive): the post is left alone, unless it has been
- * publishing for longer than any publish can take (the instance was purged).
+ * publishing for longer than any publish can take (the instance was purged). Its status callbacks are recorded with the
+ * change and sent by the cron's next callback tick, not here (this tick's fetches are for token refreshes).
  */
 export async function recoverStuckPosts(env: Env): Promise<void> {
   const { results } = await env.DB.prepare(
-    `SELECT id, revision, workflow_id, updated_at FROM posts WHERE status = 'publishing' AND updated_at < ? AND ${NOT_DEMO} LIMIT 20`,
+    `SELECT id, revision, workflow_id, updated_at, EXISTS (SELECT 1 FROM status_callbacks s WHERE s.workspace_id = posts.workspace_id AND s.enabled = 1) AS callbacks
+     FROM posts WHERE status = 'publishing' AND updated_at < ? AND ${NOT_DEMO} LIMIT 20`,
   )
     .bind(now() - 30 * 60 * 1000)
-    .all<Pick<PostRow, "id" | "revision" | "workflow_id" | "updated_at">>();
+    .all<Pick<PostRow, "id" | "revision" | "workflow_id" | "updated_at"> & { callbacks: number }>();
   for (const row of results) {
     let dead = !row.workflow_id;
     if (row.workflow_id) {
@@ -180,11 +183,11 @@ export async function recoverStuckPosts(env: Env): Promise<void> {
     }
     if (!dead) continue;
     const message = "Publishing was interrupted. We couldn't confirm whether the platform accepted the post. Check your profile, then mark it as published or retry.";
-    const res = await env.DB.prepare(
+    const t = now();
+    const update = env.DB.prepare(
       "UPDATE posts SET status = 'needs_check', error = ?, updated_at = ? WHERE id = ? AND revision = ? AND status = 'publishing'",
-    )
-      .bind(message, now(), row.id, row.revision)
-      .run();
+    ).bind(message, t, row.id, row.revision);
+    const [res] = await env.DB.batch([update, ...(row.callbacks ? [statusCallbackStatement(env.DB, row.id, row.revision, "needs_check", t)] : [])]);
     if (res.meta.changes) await logPost(env, row.id, "warn", message);
   }
 }

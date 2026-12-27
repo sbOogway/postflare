@@ -7,6 +7,7 @@ import { refreshAvatars, refreshExpiringAccounts } from "./lib/accounts";
 import { demoCron } from "./lib/demo";
 import { ensureSchema } from "./lib/migrate";
 import { recoverStuckPosts, sweepScheduledPosts } from "./lib/posts";
+import { pruneStatusCallbackStatements, retryStatusCallbacks } from "./lib/status-callbacks";
 import { now } from "./lib/util";
 import { CRON_METRICS_LIMITS, CRON_METRICS_LIMITS_CAMPAIGN_TICK, TICK_FETCH_BUDGET, collectMetrics, expireMetricsSchedules } from "./lib/metrics";
 import { campaignSyncCron } from "./lib/revflare";
@@ -33,6 +34,7 @@ import { platformRoutes } from "./routes/platforms";
 import { playbookRoutes } from "./routes/playbooks";
 import { postRoutes } from "./routes/posts";
 import { settingsRoutes } from "./routes/settings";
+import { statusCallbackRoutes } from "./routes/statusCallbacks";
 import { updateRoutes, versionRoute } from "./routes/updates";
 import { uploadLinkPublic, uploadLinkRoutes } from "./routes/uploadLinks";
 import { supportAdminRoutes, supportPublicRoutes } from "./routes/support";
@@ -74,6 +76,7 @@ api.route("/", analyticsRoutes);
 api.route("/", playbookRoutes);
 api.route("/", campaignRoutes);
 api.route("/", settingsRoutes);
+api.route("/", statusCallbackRoutes);
 api.route("/", uploadLinkRoutes);
 api.route("/", updateRoutes);
 api.route("/", adminRoutes);
@@ -163,7 +166,7 @@ app.route("/mcp", mcpRoutes(app));
  * The one cron trigger (wrangler.jsonc `triggers.crons`; mirror changes in wrangler.local.jsonc). Free accounts get only
  * 5 cron triggers shared by all their Workers, so Postflare uses one and picks the job from the tick's UTC time:
  * :00/:15/:30/:45 publishing + refresh, :05/:20/:35/:50 analytics (its own invocation, so its own 50-query budget),
- * 03:10 daily cleanups. The other ticks do nothing.
+ * 03:10 daily cleanups. The other ticks (:10/:25/:40/:55) only send status callbacks that are due (`callbackTick`).
  */
 export const TICK_CRON = "*/5 * * * *";
 /** Older configs with one trigger per job still work: these expressions map straight to their job. */
@@ -182,6 +185,12 @@ export function cronJob(cron: string, scheduledTime: number): CronJob | null {
   if (d.getUTCHours() === 3 && m === 10) return "daily";
   return m % 15 === 0 ? "frequent" : m % 15 === 5 ? "metrics" : null;
 }
+
+/**
+ * Status callback retries (lib/status-callbacks.ts) use the ticks no job needs, so their requests to slow endpoints
+ * have their own budget. Configs with one trigger per job have no such tick: they share the publishing one.
+ */
+export const callbackTick = (cron: string, scheduledTime: number) => cronJob(cron, scheduledTime) === (cron === TICK_CRON ? null : "frequent");
 
 /**
  * Every 15 minutes: publishing safety nets, token refreshes, avatar copies (a couple of accounts), the demo. Kept small: one invocation may run
@@ -259,6 +268,8 @@ export async function dailyJobs(env: Env): Promise<void> {
     pruneDeletionsStatement(env.DB, now()).run(),
     // Usage events older than USAGE_RETENTION_DAYS (bounded per run).
     pruneUsageStatement(env.DB, now()).run(),
+    // Status callback deliveries (30 days).
+    env.DB.batch(pruneStatusCallbackStatements(env.DB, now())),
     // Hosted mode: processed provider webhook events (90 days) and sign-ups never verified (7 days).
     env.DB.prepare("DELETE FROM billing_events WHERE created_at < ?").bind(now() - 90 * 24 * 60 * 60 * 1000).run(),
     env.DB.prepare(
@@ -281,8 +292,11 @@ export default {
   fetch: app.fetch,
   async scheduled(event, env, ctx) {
     const job = cronJob(event.cron, event.scheduledTime);
-    if (!job) return;
+    const callbacks = callbackTick(event.cron, event.scheduledTime);
+    if (!job && !callbacks) return;
     await ensureSchema(env.DB);
+    if (callbacks) ctx.waitUntil(retryStatusCallbacks(env));
+    if (!job) return;
     ctx.waitUntil(job === "daily" ? dailyJobs(env) : job === "metrics" ? metricsJobs(env, event.scheduledTime) : frequentJobs(env));
   },
 } satisfies ExportedHandler<Env>;
