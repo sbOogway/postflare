@@ -8,6 +8,7 @@ import { ensureSchema } from "./lib/migrate";
 import { getPostRow, logPost, logStatement, type PostRow } from "./lib/posts";
 import { postAlert, postPushJob, postPushStatement, pushAlert, type PostPushJob, type PostPushKind } from "./lib/push";
 import { baseUrl } from "./lib/settings";
+import { deliverStatusCallbacks, deliveryIds, statusCallbackStatement } from "./lib/status-callbacks";
 import { addUsage, hasUrl, newMeter, publishEventStatement, replyEventStatement, type AttemptUsage, type PublishMeter } from "./lib/usage";
 import { errorMessage, now, parseJson } from "./lib/util";
 import { ProviderError } from "./providers/errors";
@@ -115,7 +116,7 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
     const gate = await step.do("sandbox check", async () => publishGate(this.env.DB, postId));
     const demo = typeof gate === "boolean" ? gate : gate.demo;
     if (typeof gate !== "boolean" && gate.locked && !demo) {
-      const push = await step.do("mark locked", async () => {
+      const mark = await step.do("mark locked", async () => {
         const db = this.env.DB;
         const t = now();
         const notify = postPushStatement(this.env, db, postId, revision, "failed", t);
@@ -125,11 +126,12 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
             .bind(LOCKED_MESSAGE, t, postId, revision),
           guardedLog(db, postId, revision, "failed", t, "error", `Publishing failed: ${LOCKED_MESSAGE}`),
           publishEventStatement(db, { postId, revision, status: "failed", t, meter, message: LOCKED_MESSAGE }),
+          statusCallbackStatement(db, postId, revision, "failed", t),
           ...(notify ? [notify] : []),
         ]);
-        return pushJobOf("failed", postId, notify ? res[3] : undefined);
+        return { push: pushJobOf("failed", postId, res[4]), callbacks: deliveryIds(res[3]) };
       });
-      await this.notify(step, push);
+      await this.announce(step, mark);
       return { failed: true };
     }
     if (demo) {
@@ -161,24 +163,25 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
       const failure = outcome;
       if (failure.action === "stale") return { skipped: true };
       const check = failure.action === "check";
-      const push = await step.do(check ? "mark needs check" : "mark failed", async () => {
+      const mark = await step.do(check ? "mark needs check" : "mark failed", async () => {
         const db = this.env.DB;
         const status = check ? "needs_check" : "failed";
         const t = now();
         // Push targets (iOS app) only when APNs is configured: a SELECT guarded like the log, in the same batch.
         const notify = postPushStatement(this.env, db, postId, revision, status, t);
-        // One batch: the guarded update, then its log and usage event, both only if this very update happened.
+        // One batch: the guarded update, then its log, usage event and status callbacks, all only if this very update happened.
         const res = await db.batch([
           db
             .prepare("UPDATE posts SET status = ?, error = ?, updated_at = ? WHERE id = ? AND revision = ? AND status = 'publishing'")
             .bind(status, failure.message.slice(0, 2000), t, postId, revision),
           guardedLog(db, postId, revision, status, t, check ? "warn" : "error", check ? failure.message : `Publishing failed: ${failure.message}`),
           publishEventStatement(db, { postId, revision, status, t, meter, message: failure.message }),
+          statusCallbackStatement(db, postId, revision, status, t),
           ...(notify ? [notify] : []),
         ]);
-        return pushJobOf(status, postId, notify ? res[3] : undefined);
+        return { push: pushJobOf(status, postId, res[4]), callbacks: deliveryIds(res[3]) };
       });
-      await this.notify(step, push);
+      await this.announce(step, mark);
       return check ? { needsCheck: true } : { failed: true };
     }
     const result = outcome.value as Extract<PublishResult, { status: "published" }>;
@@ -190,8 +193,8 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
       const liveAt = typeof result.liveAt === "number" && result.liveAt > t ? result.liveAt : t;
       const notify = postPushStatement(this.env, db, postId, revision, "published", t);
       // Guarded: an instance whose post was resolved, edited or retried meanwhile must not overwrite it. The log, the
-      // usage event and the push targets join the same batch, guarded on this update (one round trip).
-      const [res, , , targets] = await db.batch([
+      // usage event, the status callbacks and the push targets join the same batch, guarded on this update (one round trip).
+      const [res, , , callbacks, targets] = await db.batch([
         db
           .prepare(
             // Analytics start an hour after publishing (lib/metrics.ts); `external_data` is passed to postMetrics.
@@ -200,16 +203,18 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
           // A scheduled YouTube upload (private until publishAt) is published from its public time on.
           .bind(root.externalId, root.url, Object.keys(root.data).length ? JSON.stringify(root.data) : null, liveAt, t, nextCheckpoint(liveAt, t), postId, revision),
         guardedLog(db, postId, revision, "published", t, "info", `Published${root.url ? `: ${root.url}` : ` (id ${root.externalId})`}`),
-        // +1: the "load thread" step that always follows (follow-ups record their own steps; "notify" is not counted).
+        // +1: the "load thread" step that always follows (follow-ups record their own steps; "notify" and "status
+        // callbacks" are not counted).
         publishEventStatement(db, { postId, revision, status: "published", t, meter: { ...meter, steps: meter.steps + 1 } }),
+        statusCallbackStatement(db, postId, revision, "published", t),
         ...(notify ? [notify] : []),
       ]);
-      return { marked: res.meta.changes > 0, push: pushJobOf("published", postId, targets) };
+      return { marked: res.meta.changes > 0, push: pushJobOf("published", postId, targets), callbacks: deliveryIds(callbacks) };
     });
     // Older instances returned a boolean (or nothing: they marked it unconditionally).
     const marked = markResult && typeof markResult === "object" ? markResult.marked : markResult;
     if (marked === false) return { skipped: true };
-    await this.notify(step, markResult && typeof markResult === "object" ? markResult.push : null);
+    await this.announce(step, markResult && typeof markResult === "object" ? markResult : null);
 
     const thread = await step.do("load thread", async () => {
       const row = await getPostRow(this.env, postId);
@@ -282,6 +287,20 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
       break;
     }
     return { published: true, externalId: root.externalId };
+  }
+
+  /**
+   * Tells the outside about a status change that a mark step recorded. The failure mark steps of older versions
+   * returned the bare push job, and none returned `callbacks` (instances replay those cached results).
+   */
+  private async announce(step: WorkflowStep, mark: MarkResult | PostPushJob | null | undefined) {
+    await this.notify(step, mark && "push" in mark ? mark.push : (mark as PostPushJob | null | undefined));
+    const callbacks = mark && "callbacks" in mark ? mark.callbacks : undefined;
+    if (!callbacks?.length) return;
+    // First attempt only, its own step: the cron retries, so a failing endpoint holds the workflow up for 10 s at most.
+    await step
+      .do("status callbacks", { retries: NEVER_RETRY, timeout: "1 minute" }, async () => deliverStatusCallbacks(this.env, callbacks))
+      .catch((err) => console.error("status callbacks step failed", err));
   }
 
   /**
@@ -437,6 +456,12 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
       return out;
     }
   }
+}
+
+/** What a mark step returns about its status change (plain JSON): devices to notify, status callback deliveries to send. */
+interface MarkResult {
+  push: PostPushJob | null;
+  callbacks?: string[];
 }
 
 type AttemptFn<T> = (c: {

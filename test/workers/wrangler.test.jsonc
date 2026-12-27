@@ -28,7 +28,8 @@
     { "binding": "ACCOUNTS_DB", "database_name": "postflare-accounts", "database_id": "accounts" },
     { "binding": "SUPPORT_DB", "database_name": "postflare-support", "database_id": "support" },
     { "binding": "MEDIA_GC_DB", "database_name": "postflare-media-gc", "database_id": "media-gc" },
-    { "binding": "MFA_DB", "database_name": "postflare-mfa", "database_id": "mfa" }
+    { "binding": "MFA_DB", "database_name": "postflare-mfa", "database_id": "mfa" },
+    { "binding": "STATUS_CALLBACKS_DB", "database_name": "postflare-status-callbacks", "database_id": "status-callbacks" }
   ],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "postflare-media" }],
   "workflows": [{ "name": "postflare-publish", "binding": "PUBLISH_WORKFLOW", "class_name": "PublishWorkflow" }]

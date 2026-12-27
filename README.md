@@ -540,6 +540,9 @@ Add `"needsReview": true` to flag the posts for a person to look at (e.g. when a
 not a gate: they are published at their time even if nobody reviewed them. The posts list has a *Needs review* filter;
 saving an edit or **Mark reviewed** clears the flag, API keys cannot ([docs/api.md](docs/api.md#needs-review-flag)).
 
+To learn what became of a post without polling, let Postflare call you: **status callbacks** send a signed `POST` to your https
+URL when a post is published, fails or needs a check ([docs/api.md](docs/api.md#status-callbacks)).
+
 Claude Code:
 ```bash
 claude mcp add --transport http postflare https://<your-app>/mcp --header "Authorization: Bearer pf_..."

@@ -23,6 +23,7 @@ import {
 import { baseUrl, notAllowedMessage, providerAllowed } from "../lib/settings";
 import { appStoreCampaignUrl } from "../../shared/campaigns";
 import { findPost, logPost, logStatement, postDto, startWorkflow, startWorkflows, terminateWorkflow, workflowInstanceId, type PostRow } from "../lib/posts";
+import { deliverStatusCallbacks, deliveryIds, statusCallbackStatement } from "../lib/status-callbacks";
 import { errorMessage, newId, now, parseJson } from "../lib/util";
 import { validatePost } from "../lib/validate";
 import { ProviderError } from "../providers/errors";
@@ -546,13 +547,15 @@ postRoutes.post("/posts/:id/resolve", requirePermission("posts.write"), async (c
       }
     }
     // Guarded on the revision we read; the bump makes any instance still holding this post stale.
-    const res = await c.env.DB.prepare(
-      `UPDATE posts SET status = 'published', external_url = COALESCE(?, external_url), error = NULL, published_at = ?, revision = ?, updated_at = ?
-       WHERE id = ? AND workspace_id = ? AND revision = ? AND status = 'needs_check'`,
-    )
-      .bind(url, t, revision, t, row.id, wsId(c), row.revision)
-      .run();
+    const [res, callbacks] = await c.env.DB.batch([
+      c.env.DB.prepare(
+        `UPDATE posts SET status = 'published', external_url = COALESCE(?, external_url), error = NULL, published_at = ?, revision = ?, updated_at = ?
+         WHERE id = ? AND workspace_id = ? AND revision = ? AND status = 'needs_check'`,
+      ).bind(url, t, revision, t, row.id, wsId(c), row.revision),
+      statusCallbackStatement(c.env.DB, row.id, revision, "published", t),
+    ]);
     if (!res.meta.changes) return c.json({ error: "The post changed meanwhile, reload and try again" }, 409);
+    c.executionCtx.waitUntil(deliverStatusCallbacks(c.env, deliveryIds(callbacks)));
     await logPost(c.env, row.id, "info", `Marked as published by ${c.var.user.name ?? "a user"}${url ? `: ${url}` : ""}`);
   } else {
     await assertNotLocked(c);

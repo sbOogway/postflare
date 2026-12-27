@@ -139,6 +139,8 @@ export async function deleteWorkspace(env: Env, workspaceId: string): Promise<vo
     db.prepare("DELETE FROM media WHERE workspace_id = ?").bind(workspaceId),
     db.prepare("DELETE FROM upload_links WHERE workspace_id = ?").bind(workspaceId),
     db.prepare("DELETE FROM api_keys WHERE workspace_id = ?").bind(workspaceId),
+    // Their deliveries go with them (ON DELETE CASCADE).
+    db.prepare("DELETE FROM status_callbacks WHERE workspace_id = ?").bind(workspaceId),
     db.prepare("DELETE FROM oauth_states WHERE workspace_id = ?").bind(workspaceId),
     db.prepare("DELETE FROM invitations WHERE workspace_id = ?").bind(workspaceId),
     db.prepare("UPDATE sessions SET workspace_id = NULL WHERE workspace_id = ?").bind(workspaceId),

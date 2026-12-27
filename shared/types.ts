@@ -828,6 +828,50 @@ export interface CreatedApiKeyDTO {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Status callbacks (docs/api.md): signed POSTs when a post is published, fails or needs a check
+
+export type StatusCallbackEventType = "post.published" | "post.failed" | "post.needs_check" | "callback.test";
+
+export interface StatusCallbackDTO {
+  id: string;
+  url: string;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Response of POST /api/status-callbacks (the signing secret is only shown once). */
+export interface CreatedStatusCallbackDTO extends StatusCallbackDTO {
+  secret: string;
+}
+
+export interface StatusCallbackDeliveryDTO {
+  id: string;
+  eventId: string;
+  type: StatusCallbackEventType;
+  /** null for callback.test. */
+  postId: string | null;
+  status: "pending" | "delivered" | "failed";
+  attempts: number;
+  /** When a pending delivery is tried (again); null once it is over. */
+  nextAttemptAt: number | null;
+  /** HTTP status of the last attempt; null when there was no response. */
+  responseStatus: number | null;
+  error: string | null;
+  createdAt: number;
+  deliveredAt: number | null;
+}
+
+/** The body Postflare sends to an endpoint. */
+export interface StatusCallbackEvent {
+  id: string;
+  type: StatusCallbackEventType;
+  createdAt: number;
+  /** null for callback.test. */
+  post: Pick<PostDTO, "id" | "accountId" | "status" | "scheduledAt" | "publishedAt" | "externalId" | "externalUrl" | "error"> | null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Analytics API
 
 /** Totals over a range of published posts. Engagement rate = engagements / exposure of the posts that report one. */

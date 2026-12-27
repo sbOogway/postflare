@@ -7,7 +7,7 @@ session, plus `X-Workspace-Id`), or `Authorization: Bearer pf_...` (an API key b
 Profile). Every endpoint is workspace-scoped: ids of other workspaces answer 404. Permissions are listed per endpoint
 (catalog: [workspaces-spec.md](workspaces-spec.md)).
 
-This file documents the account connection, account group, App Store campaign, needs review flag, hosted mode (plans, billing, sign-up), bot protection, iOS app and media URL endpoints in detail
+This file documents the account connection, account group, App Store campaign, needs review flag, status callback, hosted mode (plans, billing, sign-up), bot protection, iOS app and media URL endpoints in detail
 and lists the changes they brought to existing endpoints. The rest of the API (accounts, media, posts, analytics, playbooks, users, workspaces) is summarized in the
 README ("API & MCP", "Analytics", "Playbooks") and typed in `shared/types.ts`.
 
@@ -171,6 +171,124 @@ published at its time even if nobody reviewed it.
   the flag as it is; `needsReview: true` sets it, and `needsReview: false` on a flagged post answers **403** and saves
   nothing.
 - Duplicating a post in the web app creates an unflagged one. Retrying, cancelling and resolving keep the flag.
+
+## Status callbacks
+
+Postflare can tell another system what happened to the posts of a workspace: it sends a signed `POST` to your https URL
+when a post is published, fails or needs a check. (The *Webhook platform* is something else: a destination that receives a post's
+content.) Nothing is sent for scheduled, edited, cancelled or deleted posts; `GET /posts` has those.
+
+### Endpoints
+
+`workspace.manage`, and only from the web session of a signed-in person: an API key or an iOS device token gets
+`403 {code: "session_required"}`. Not available in demo workspaces. There is no screen for them yet: call them with the
+web app's session (cookie, plus `X-Workspace-Id`), e.g. with `fetch` in the browser console while signed in.
+
+- `GET /status-callbacks` → `StatusCallbackDTO[]` `{ id, url, enabled, createdAt, updatedAt }`.
+- `POST /status-callbacks` `{ url, enabled? }` → 201 `CreatedStatusCallbackDTO`: the same plus `secret` (`pfcs_…`), **shown only
+  this once** and stored encrypted. To change a secret, create a new endpoint and delete the old one. 400 for a URL that is
+  not https or contains credentials, 409 past 5 endpoints per workspace.
+- `PATCH /status-callbacks/:id` `{ url?, enabled? }` → `StatusCallbackDTO`. Waiting retries go to the new URL. Turning an endpoint
+  off drops its waiting retries; events that happen while it is off are not sent later.
+- `DELETE /status-callbacks/:id` → `{ ok }`, with its deliveries.
+- `POST /status-callbacks/:id/test` → `StatusCallbackDeliveryDTO`: sends a `callback.test` event now (one attempt, also when the
+  endpoint is off). 200 even if your URL refused it: read `status`, `responseStatus` and `error`.
+- `GET /status-callbacks/:id/deliveries?limit=` → the latest `StatusCallbackDeliveryDTO[]` (50, at most 100) `{ id, eventId, type,
+  postId, status: pending | delivered | failed, attempts, nextAttemptAt, responseStatus, error, createdAt, deliveredAt }`.
+  Kept 30 days. Response bodies of your endpoint are never read, stored or shown.
+
+### Request
+
+```http
+POST /your/path HTTP/1.1
+Content-Type: application/json
+X-Postflare-Event: post.published
+X-Postflare-Event-Id: evt_pst_…_0_published
+X-Postflare-Timestamp: 1798466407
+X-Postflare-Signature: v1=<hex HMAC-SHA256 of "<timestamp>.<body>" with the secret>
+```
+
+```json
+{
+  "id": "evt_pst_…_0_published",
+  "type": "post.published",
+  "createdAt": 1798466407000,
+  "post": {
+    "id": "pst_…",
+    "accountId": "acc_…",
+    "status": "published",
+    "scheduledAt": 1798466400000,
+    "publishedAt": 1798466407000,
+    "externalId": "…",
+    "externalUrl": "https://…",
+    "error": null
+  }
+}
+```
+
+| `type` | Sent when |
+|---|---|
+| `post.published` | The platform accepted the post, or someone marked a post that needed a check as published (then `externalId` is usually null). |
+| `post.failed` | Publishing failed for good (`error` says why). It can still be retried by hand, which sends a new event. |
+| `post.needs_check` | Postflare cannot tell whether the platform has the post, so someone has to look. |
+| `callback.test` | You called `/test`. `post` is null. |
+
+- The post is as it was at the moment of the event, on every attempt. `X-Postflare-Timestamp` (seconds) and the signature are
+  new for each attempt.
+- A YouTube upload with a publish date sends `post.published` as soon as it is uploaded; `publishedAt` is then the future time
+  at which it goes public.
+- Follow-ups (threads, first comments) send no event of their own.
+
+### Delivery and retries
+
+Answer with any 2xx within 10 seconds. The first attempt is made right after the status change (up to 15 minutes later when
+Postflare recovers a post whose publishing was interrupted). Network errors, timeouts, `429` and `5xx` are retried about 5, 15 and
+30 minutes, then 1, 3, 6, 12 and 24 hours after the previous attempt: 9 attempts in roughly two days. Retries are sent by a cron
+that runs every 15 minutes, 30 deliveries at a time for the whole instance, so they can be later than that. Any other answer
+(`3xx`: redirects are not followed; `4xx`) is final.
+
+Delivery is **at least once** and unordered: the same event can arrive twice, always with the same `id`, so ignore ids you have
+already handled, and use `createdAt` when order matters. If you were down for longer, catch up with `GET /posts`.
+A failing endpoint never changes a post or publishes it again.
+
+### Verifying a request
+
+Compute the HMAC over the **raw** body (before parsing it), and refuse old timestamps so that a captured request cannot be
+replayed. As a Cloudflare Worker:
+
+```js
+export default {
+  async fetch(request, env) {
+    const body = await request.text();
+    const timestamp = request.headers.get("x-postflare-timestamp") ?? "";
+    const signature = (request.headers.get("x-postflare-signature") ?? "").replace(/^v1=/, "");
+    if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) < 300) || !/^[0-9a-f]{64}$/.test(signature)) {
+      return new Response("Bad request", { status: 400 });
+    }
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey("raw", enc.encode(env.POSTFLARE_CALLBACK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const bytes = Uint8Array.from(signature.match(/../g), (h) => parseInt(h, 16));
+    // crypto.subtle.verify compares in constant time.
+    if (!(await crypto.subtle.verify("HMAC", key, bytes, enc.encode(`${timestamp}.${body}`)))) {
+      return new Response("Bad signature", { status: 401 });
+    }
+
+    const event = JSON.parse(body);
+    if (event.type !== "callback.test") {
+      // Safe to run twice for the same event.
+      await env.DB.prepare("UPDATE my_posts SET status = ?, url = ?, error = ? WHERE postflare_id = ?")
+        .bind(event.post.status, event.post.externalUrl, event.post.error, event.post.id)
+        .run();
+    }
+    return new Response(null, { status: 204 });
+  },
+};
+```
+
+**Receiver on the same Cloudflare account.** Cloudflare restricts requests from a Worker to other Workers of its own zone: a
+receiver on a *route* of the zone Postflare runs on, or on the same `*.workers.dev` subdomain, may not be reachable (often seen as
+error 1042). A receiver on a *Custom Domain* or in another zone is; the `global_fetch_strictly_public` compatibility flag of the
+Postflare Worker (in your own wrangler config) lifts the restriction. Run `/test` to find out.
 
 ## Hosted mode: plans, billing and sign-up
 

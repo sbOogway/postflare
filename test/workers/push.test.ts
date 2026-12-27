@@ -262,9 +262,9 @@ describe("publish result notifications", () => {
     await post("p_budget_off", "ws_a", "acc_a");
     count.reset();
     const off = await runWorkflow("p_budget_off", OFF);
-    // Same as test/workers/publish.test.ts (12 calls for a text post, the mark step one batch of 3).
+    // Same as test/workers/publish.test.ts (12 calls for a text post, the mark step one batch of 4).
     expect(count.calls, count.sql.join("\n")).toBe(12);
-    expect(count.batchStatements).toBe(3);
+    expect(count.batchStatements).toBe(4);
     expect(off.names).not.toContain("notify");
     expect(apns).toHaveLength(0);
 
@@ -273,7 +273,7 @@ describe("publish result notifications", () => {
     const on = await runWorkflow("p_budget_on");
     expect(apns).toHaveLength(1);
     expect(count.calls, count.sql.join("\n")).toBe(13);
-    expect(count.batchStatements).toBe(4 + 1);
+    expect(count.batchStatements).toBe(5 + 1);
     expect(on.names.filter((n) => n === "notify")).toHaveLength(1);
 
     // APNs on but nobody to notify: no notify step, no extra round trip.

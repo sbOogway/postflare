@@ -749,7 +749,7 @@ describe("usage_events (metering)", () => {
     expect(e.workflow_steps).toBe(6);
     expect(await events("p_ue_ok")).toHaveLength(1);
     // D1 calls of a whole text-post publish (all steps): 13 before usage metering (mark published = UPDATE + log
-    // INSERT), now 12: the mark step is one batch (UPDATE + guarded log + guarded usage event).
+    // INSERT), now 12: the mark step is one batch (UPDATE + guarded log, usage event and status callbacks).
     vi.restoreAllMocks();
     vi.spyOn(hook, "publish").mockResolvedValue({ status: "published", externalId: "ok" });
     await post("p_ue_count", "ws_p", "acc_hook");
@@ -757,7 +757,7 @@ describe("usage_events (metering)", () => {
     expect((await runWorkflow("p_ue_count", 0)).result).toMatchObject({ published: true });
     expect(count.calls, count.sql.join("\n")).toBe(12);
     expect(count.batches).toBe(1);
-    expect(count.batchStatements).toBe(3);
+    expect(count.batchStatements).toBe(4);
     // The log of the batch is there too.
     const logs = await DB.prepare("SELECT message FROM post_logs WHERE post_id = 'p_ue_ok'").all<{ message: string }>();
     expect(logs.results.some((l) => l.message.startsWith("Published: https://example.com/p/1"))).toBe(true);

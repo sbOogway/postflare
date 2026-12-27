@@ -42,7 +42,7 @@ Ported from Studioflare (commit 3a88b6a, docs/mfa.md), per user instead of one C
 
 Table `audit_log` (180 days, pruned by the daily cron). Events: `login.success`, `login.fail`, `login.mfa_fail`,
 `password.change`, `password.fail`, `email.change`, `mfa.setup|enable|replace|disable|recovery|recovery_used|fail`,
-`apikey.create|delete`, with IP, user agent and actor (`session`, `device`, `api_key:<id>`, `anonymous`).
+`apikey.create|delete`, `status_callback.create|update|delete`, with IP, user agent and actor (`session`, `device`, `api_key:<id>`, `anonymous`).
 
 - `GET /api/me/security-log` (web session or device): the user's own events, shown in Profile → Security activity.
 - `GET /api/admin/audit-log?userId=&before=&limit=` (instance admins).

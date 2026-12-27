@@ -21,7 +21,10 @@ export type AuditAction =
   | "mfa.recovery_used"
   | "mfa.fail"
   | "apikey.create"
-  | "apikey.delete";
+  | "apikey.delete"
+  | "status_callback.create"
+  | "status_callback.update"
+  | "status_callback.delete";
 
 export interface AuditEntry {
   id: string;
