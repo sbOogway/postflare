@@ -20,6 +20,7 @@ import {
   type CampaignContext,
   type CampaignLinkRow,
 } from "../lib/campaigns";
+import { onPublished } from "../callbacks";
 import { baseUrl, notAllowedMessage, providerAllowed } from "../lib/settings";
 import { appStoreCampaignUrl } from "../../shared/campaigns";
 import { findPost, logPost, logStatement, postDto, startWorkflow, startWorkflows, terminateWorkflow, workflowInstanceId, type PostRow } from "../lib/posts";
@@ -556,6 +557,7 @@ postRoutes.post("/posts/:id/resolve", requirePermission("posts.write"), async (c
     ]);
     if (!res.meta.changes) return c.json({ error: "The post changed meanwhile, reload and try again" }, 409);
     c.executionCtx.waitUntil(deliverStatusCallbacks(c.env, deliveryIds(callbacks)));
+    c.executionCtx.waitUntil(onPublished(c.env, { id: row.id, externalId: row.external_id, url: url ?? row.external_url }).catch((err) => console.error("onPublished callback failed", err)));
     await logPost(c.env, row.id, "info", `Marked as published by ${c.var.user.name ?? "a user"}${url ? `: ${url}` : ""}`);
   } else {
     await assertNotLocked(c);

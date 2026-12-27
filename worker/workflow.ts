@@ -4,6 +4,7 @@ import { BILLING_COLUMNS, entitlements, LOCKED_MESSAGE, snapshotFromRow, type Bi
 import { isDemoPost, publishDemoPosts } from "./lib/demo";
 import { loadMediaItems } from "./lib/media";
 import { nextCheckpoint } from "./lib/metrics";
+import { onPublished } from "./callbacks";
 import { ensureSchema } from "./lib/migrate";
 import { getPostRow, logPost, logStatement, type PostRow } from "./lib/posts";
 import { postAlert, postPushJob, postPushStatement, pushAlert, type PostPushJob, type PostPushKind } from "./lib/push";
@@ -203,9 +204,9 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
           // A scheduled YouTube upload (private until publishAt) is published from its public time on.
           .bind(root.externalId, root.url, Object.keys(root.data).length ? JSON.stringify(root.data) : null, liveAt, t, nextCheckpoint(liveAt, t), postId, revision),
         guardedLog(db, postId, revision, "published", t, "info", `Published${root.url ? `: ${root.url}` : ` (id ${root.externalId})`}`),
-        // +1: the "load thread" step that always follows (follow-ups record their own steps; "notify" and "status
+        // +2: the "on published" and "load thread" steps that always follow (follow-ups record their own steps; "notify" and "status
         // callbacks" are not counted).
-        publishEventStatement(db, { postId, revision, status: "published", t, meter: { ...meter, steps: meter.steps + 1 } }),
+        publishEventStatement(db, { postId, revision, status: "published", t, meter: { ...meter, steps: meter.steps + 2 } }),
         statusCallbackStatement(db, postId, revision, "published", t),
         ...(notify ? [notify] : []),
       ]);
@@ -215,6 +216,10 @@ export class PublishWorkflow extends WorkflowEntrypoint<Env, PublishParams> {
     const marked = markResult && typeof markResult === "object" ? markResult.marked : markResult;
     if (marked === false) return { skipped: true };
     await this.announce(step, markResult && typeof markResult === "object" ? markResult : null);
+    // The user's own code (worker/callbacks.ts). The post is live whatever happens in it.
+    await step
+      .do("on published", { retries: { limit: 3, delay: "5 seconds" }, timeout: "1 minute" }, async () => onPublished(this.env, { id: postId, externalId: root.externalId, url: root.url }))
+      .catch((err) => console.error("onPublished callback failed", err));
 
     const thread = await step.do("load thread", async () => {
       const row = await getPostRow(this.env, postId);
