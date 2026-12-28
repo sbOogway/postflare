@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Ban, ExternalLink, Film, Image as ImageIcon, Layers, ListChecks, Pencil, PenSquare, RotateCcw, Search, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Ban, ExternalLink, Film, Image as ImageIcon, Layers, ListChecks, Pencil, PenSquare, RotateCcw, Search, Trash2 } from "lucide-react";
 import { AccountFilterSelect } from "../components/accounts/AccountFilterSelect";
 import { AccountAvatar } from "../components/ProviderLogo";
 import { EDITABLE, usePostActions, usePostDrawer } from "../components/posts/PostDrawer";
@@ -13,6 +13,7 @@ import { useApp } from "../lib/app";
 import { cn, truncate } from "../lib/format";
 import { getMedia } from "../lib/mediaCache";
 import { usePlaybookList } from "../lib/playbooks";
+import { type DateSort, postDate, sortByDate } from "../lib/postSort";
 import { useSession } from "../lib/session";
 import { formatDateTime, relativeTime } from "../lib/time";
 import type { PostDTO, PostStatus } from "../lib/types";
@@ -45,6 +46,7 @@ export function PostsPage() {
   const playbookId = params.get("playbook") ?? "";
   // "Needs review" is a flag, not a status: it combines with the status filter.
   const reviewOnly = params.get("review") === "1";
+  const sort: DateSort = params.get("sort") === "oldest" ? "oldest" : "newest";
   const playbooks = usePlaybookList();
   const [q, setQ] = useState("");
   const { accounts, accountMap, providerMap, tz } = useApp();
@@ -72,9 +74,12 @@ export function PostsPage() {
     return m;
   }, [posts.data]);
 
+  // Sorted here, not by the API: its order ignores the published and last edited dates shown in the list.
+  const sorted = useMemo(() => sortByDate(posts.data ?? [], sort), [posts.data, sort]);
+
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return (posts.data ?? []).filter((p) => {
+    return sorted.filter((p) => {
       if (status && p.status !== status && !(status === "scheduled" && p.status === "publishing")) return false;
       if (reviewOnly && !p.needsReview) return false;
       if (playbookId && (playbookId === "none" ? !!p.playbookId : playbookId === "any" ? !p.playbookId : p.playbookId !== playbookId)) return false;
@@ -87,13 +92,16 @@ export function PostsPage() {
         p.thread.some((t) => t.content.toLowerCase().includes(needle))
       );
     });
-  }, [posts.data, status, q, accountMap, playbookId, reviewOnly]);
+  }, [sorted, status, q, accountMap, playbookId, reviewOnly]);
   // Playbooks used by these posts (plus the selected one), for the filter.
   const usedPlaybooks = useMemo(() => {
     const ids = new Set((posts.data ?? []).map((p) => p.playbookId).filter((x): x is string => !!x));
     if (playbookId && playbookId !== "none" && playbookId !== "any") ids.add(playbookId);
     return [...ids].map((id) => ({ id, name: playbooks.data?.find((p) => p.id === id)?.name ?? id })).sort((a, b) => a.name.localeCompare(b.name));
   }, [posts.data, playbooks.data, playbookId]);
+
+  const SortIcon = sort === "oldest" ? ArrowUp : ArrowDown;
+  const toggleSort = () => setParam("sort", sort === "oldest" ? "" : "oldest");
 
   return (
     <>
@@ -184,7 +192,7 @@ export function PostsPage() {
                 <Button
                   onClick={() => {
                     setQ("");
-                    setParams({}, { replace: true });
+                    setParams(sort === "oldest" ? { sort } : {}, { replace: true });
                   }}
                 >
                   Clear filters
@@ -205,7 +213,16 @@ export function PostsPage() {
                 <tr className="border-b border-zinc-200 text-left text-xs font-medium text-zinc-500 dark:border-zinc-800">
                   <th className="py-2.5 pl-5 pr-3 font-medium">Post</th>
                   <th className="w-36 px-3 py-2.5 font-medium">Status</th>
-                  <th className="w-44 px-3 py-2.5 font-medium">Date</th>
+                  <th className="w-44 px-3 py-2.5 font-medium" aria-sort={sort === "oldest" ? "ascending" : "descending"}>
+                    <button
+                      onClick={toggleSort}
+                      title={sort === "oldest" ? "Oldest first" : "Newest first"}
+                      className="inline-flex items-center gap-1 transition hover:text-zinc-900 dark:hover:text-zinc-100"
+                    >
+                      Date
+                      <SortIcon className="size-3.5" aria-hidden />
+                    </button>
+                  </th>
                   <th className="w-36 py-2.5 pl-3 pr-5 text-right font-medium">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -218,6 +235,14 @@ export function PostsPage() {
               </tbody>
             </table>
             <div className="divide-y divide-zinc-100 md:hidden dark:divide-zinc-800">
+              <button
+                onClick={toggleSort}
+                className="flex w-full items-center justify-end gap-1 px-4 py-2.5 text-xs font-medium text-zinc-500"
+              >
+                <span className="sr-only">Sort by date: </span>
+                {sort === "oldest" ? "Oldest first" : "Newest first"}
+                <SortIcon className="size-3.5" aria-hidden />
+              </button>
               {filtered.map((p) => {
                 const a = accountMap.get(p.accountId);
                 return <MobileRow key={p.id} post={p} account={a} provider={a ? providerMap.get(a.provider) : undefined} tz={tz} />;
@@ -232,7 +257,7 @@ export function PostsPage() {
 }
 
 function dateLabel(p: PostDTO, tz: string) {
-  const ts = p.status === "published" ? (p.publishedAt ?? p.updatedAt) : p.status === "draft" ? p.updatedAt : (p.scheduledAt ?? p.createdAt);
+  const ts = postDate(p);
   return {
     main: formatDateTime(ts, tz, { year: new Date(ts).getFullYear() !== new Date().getFullYear() ? "numeric" : undefined }),
     sub: p.status === "draft" ? `edited ${relativeTime(ts)}` : relativeTime(ts),
