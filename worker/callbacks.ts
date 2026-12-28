@@ -10,14 +10,14 @@ export interface PublishedPost {
 
 /** Runs after a post is published. */
 export async function onPublished(env: Env, post: PublishedPost): Promise<void> {
-  // stoic-quotes: set posted_at to now, through D1's HTTP API. Posts that are not in its table match no row.
+  // stoic-quotes: set posted_at to now, through D1's HTTP API. Posts that are not one of its quotes match no row.
   if (!env.QUOTES_API_TOKEN) return;
   const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.QUOTES_ACCOUNT_ID}/d1/database/${env.QUOTES_DATABASE_ID}/query`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.QUOTES_API_TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({
-      sql: "UPDATE posts SET status = 'posted', posted_at = datetime('now'), post_id = ? WHERE postflare_id = ? AND status <> 'posted'",
-      params: [post.externalId ?? post.id, post.id],
+      sql: "UPDATE quotes SET posted_at = datetime('now') WHERE postflare_id = ? AND posted_at IS NULL",
+      params: [post.id],
     }),
     signal: AbortSignal.timeout(10_000),
   });

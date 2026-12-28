@@ -631,8 +631,8 @@ describe("onPublished callback", () => {
     expect(calls()).toHaveLength(1);
     expect(calls()[0].headers.authorization).toBe("Bearer tok");
     const body = JSON.parse(calls()[0].body);
-    expect(body.sql).toContain("posted_at = datetime('now')");
-    expect(body.params).toEqual(["x1", "cb_ok"]);
+    expect(body.sql).toBe("UPDATE quotes SET posted_at = datetime('now') WHERE postflare_id = ? AND posted_at IS NULL");
+    expect(body.params).toEqual(["cb_ok"]);
   });
 
   it("is not called for a failed post, and sends nothing without a token", async () => {
@@ -657,6 +657,6 @@ describe("onPublished callback", () => {
   it("runs when a post is marked as published by hand", async () => {
     await post("cb_res", "ws_a", "acc_a", { status: "needs_check" });
     expect((await call(owner, "/api/posts/cb_res/resolve", { body: { published: true } })).status).toBe(200);
-    expect(JSON.parse(calls()[0].body).params).toEqual(["cb_res", "cb_res"]);
+    expect(JSON.parse(calls()[0].body).params).toEqual(["cb_res"]);
   });
 });
