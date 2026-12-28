@@ -24,6 +24,10 @@ interface Group {
   posts: PostDTO[];
 }
 
+/** Dot of posts flagged for review (PostDTO.needsReview), in the color of NeedsReviewBadge. */
+const REVIEW_DOT = "rounded-full bg-brand-500";
+const needsReview = (g: Group) => g.posts.some((p) => p.needsReview);
+
 const postTime = (p: PostDTO) => p.publishedAt ?? p.scheduledAt ?? p.createdAt;
 
 /** Posts of the same group at the same time collapse into one chip. */
@@ -218,6 +222,12 @@ export function CalendarPage() {
             {STATUS_META[s].label}
           </span>
         ))}
+        <span className="flex items-center gap-1.5">
+          <span className="relative h-3 w-4 rounded-sm bg-brand-50 ring-1 ring-brand-400 dark:bg-brand-950/60 dark:ring-brand-600">
+            <span className={cn("absolute -right-0.5 -top-0.5 size-1.5", REVIEW_DOT)} />
+          </span>
+          Needs review
+        </span>
         <span className="ml-auto hidden sm:inline">Drag scheduled posts to reschedule · click an empty slot to create · {tz.replace(/_/g, " ")}</span>
       </div>
     </div>
@@ -314,9 +324,10 @@ function MonthGrid({
                   <button
                     type="button"
                     onClick={() => onMore(day)}
-                    className="rounded px-1.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                    className="flex items-center gap-1 rounded px-1.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
                   >
                     +{groups.length - shown.length} more
+                    {groups.slice(shown.length).some(needsReview) && <span title="Needs review" className={cn("size-1.5", REVIEW_DOT)} />}
                   </button>
                 )}
               </div>
@@ -442,6 +453,7 @@ function Chip({ group, dragged, showText }: { group: Group; dragged: React.RefOb
   // Platform logos first: avatars alone don't tell YouTube from Instagram when both use the same profile picture.
   const providers = [...new Set(accs.map((a) => a?.provider).filter(Boolean) as string[])].map((id) => providerMap.get(id));
   const meta = STATUS_META[status];
+  const review = needsReview(group);
   return (
     <button
       type="button"
@@ -458,15 +470,20 @@ function Chip({ group, dragged, showText }: { group: Group; dragged: React.RefOb
         e.stopPropagation();
         openPost(group.posts.map((p) => p.id));
       }}
-      title={`${accs.map((a) => a?.name ?? "Deleted account").join(", ")} · ${meta.label}\n${truncate(first.content, 200)}`}
+      title={`${accs.map((a) => a?.name ?? "Deleted account").join(", ")} · ${meta.label}${review ? " · Needs review" : ""}\n${truncate(first.content, 200)}`}
       className={cn(
-        "relative flex w-full items-center gap-1.5 overflow-hidden rounded-md bg-white py-1 pl-2 pr-1.5 text-left text-[11px] shadow-sm ring-1 ring-zinc-200 transition hover:shadow hover:ring-zinc-300 dark:bg-zinc-800 dark:ring-zinc-700 dark:hover:ring-zinc-600",
+        "relative flex w-full items-center gap-1.5 overflow-hidden rounded-md py-1 pl-2 pr-1.5 text-left text-[11px] shadow-sm ring-1 transition hover:shadow",
+        review
+          ? "bg-brand-50 ring-brand-400 hover:ring-brand-500 dark:bg-brand-950/60 dark:ring-brand-600 dark:hover:ring-brand-500"
+          : "bg-white ring-zinc-200 hover:ring-zinc-300 dark:bg-zinc-800 dark:ring-zinc-700 dark:hover:ring-zinc-600",
         draggable && "cursor-grab active:cursor-grabbing",
         status === "cancelled" && "opacity-50",
-        status === "draft" && "bg-zinc-50 shadow-none dark:bg-zinc-800/50 [&>span:last-child]:italic",
+        status === "draft" && "shadow-none [&>span:last-child]:italic",
+        status === "draft" && !review && "bg-zinc-50 dark:bg-zinc-800/50",
       )}
     >
       <span className="absolute inset-y-0 left-0 w-[3px]" style={{ backgroundColor: provider ? `#${provider.color}` : undefined }} />
+      {review && <span className={cn("absolute right-0.5 top-0.5 size-1.5", REVIEW_DOT)} />}
       <span className="flex shrink-0 gap-0.5">
         {providers.slice(0, 3).map((p, i) => (
           <ProviderLogo key={p?.id ?? i} provider={p} size="xs" />
