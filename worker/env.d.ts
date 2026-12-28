@@ -1,4 +1,8 @@
 interface Env {
+  /** worker/callbacks.ts: Cloudflare API token with D1 edit (secret), account id and database id (vars) of stoic-quotes. */
+  QUOTES_API_TOKEN?: string;
+  QUOTES_ACCOUNT_ID?: string;
+  QUOTES_DATABASE_ID?: string;
   /** Optional encryption secret. When unset, a key is generated on first run and kept in D1. */
   SECRET_KEY?: string;
   /** Optional public base URL (e.g. https://social.example.com). Defaults to the request origin. */

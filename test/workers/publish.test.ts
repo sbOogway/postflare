@@ -746,7 +746,7 @@ describe("usage_events (metering)", () => {
       revision: 0,
     });
     expect(e.day).toBe(new Date(e.created_at).toISOString().slice(0, 10));
-    expect(e.workflow_steps).toBe(6);
+    expect(e.workflow_steps).toBe(7);
     expect(await events("p_ue_ok")).toHaveLength(1);
     // D1 calls of a whole text-post publish (all steps): 13 before usage metering (mark published = UPDATE + log
     // INSERT), now 12: the mark step is one batch (UPDATE + guarded log, usage event and status callbacks).

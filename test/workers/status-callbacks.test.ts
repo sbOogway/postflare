@@ -615,3 +615,48 @@ describe("migration", () => {
     expect((await names()).at(-1)).toBe("0024_security.sql");
   });
 });
+
+// worker/callbacks.ts: code run on publish, here the D1 HTTP API request for stoic-quotes.
+describe("onPublished callback", () => {
+  const D1_URL = "https://api.cloudflare.com/client/v4/accounts/acct/d1/database/quotes/query";
+  const calls = () => sent.filter((s) => s.url === D1_URL);
+  beforeEach(() => void Object.assign(E, { QUOTES_API_TOKEN: "tok", QUOTES_ACCOUNT_ID: "acct", QUOTES_DATABASE_ID: "quotes" }));
+  afterEach(() => {
+    delete E.QUOTES_API_TOKEN;
+  });
+
+  it("posts the posted_at update to the D1 API", async () => {
+    await post("cb_ok", "ws_none", "acc_none");
+    expect((await runWorkflow("cb_ok")).result).toMatchObject({ published: true });
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0].headers.authorization).toBe("Bearer tok");
+    const body = JSON.parse(calls()[0].body);
+    expect(body.sql).toContain("posted_at = datetime('now')");
+    expect(body.params).toEqual(["x1", "cb_ok"]);
+  });
+
+  it("is not called for a failed post, and sends nothing without a token", async () => {
+    await post("cb_none", "ws_none", "acc_none");
+    delete E.QUOTES_API_TOKEN;
+    await runWorkflow("cb_none");
+    E.QUOTES_API_TOKEN = "tok";
+    await post("cb_fail", "ws_none", "acc_none");
+    vi.spyOn(hook, "publish").mockRejectedValue(new ProviderError("Too long", "invalid"));
+    expect((await runWorkflow("cb_fail")).result).toMatchObject({ failed: true });
+    expect(calls()).toHaveLength(0);
+  });
+
+  it("a failing callback never affects the post", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    answers.set(D1_URL, () => new Response(null, { status: 500 }));
+    await post("cb_down", "ws_none", "acc_none");
+    expect((await runWorkflow("cb_down")).result).toMatchObject({ published: true });
+    expect(await postRow("cb_down")).toMatchObject({ status: "published", external_id: "x1" });
+  });
+
+  it("runs when a post is marked as published by hand", async () => {
+    await post("cb_res", "ws_a", "acc_a", { status: "needs_check" });
+    expect((await call(owner, "/api/posts/cb_res/resolve", { body: { published: true } })).status).toBe(200);
+    expect(JSON.parse(calls()[0].body).params).toEqual(["cb_res", "cb_res"]);
+  });
+});
